@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <title>Checko Pipeline</title>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+</head>
+<body>
+<nav class="navbar navbar-dark bg-dark mb-4">
+  <div class="container-fluid">
+    <span class="navbar-brand">Checko Pipeline</span>
+  </div>
+</nav>
+
+<div class="container">
+
+  <ul class="nav nav-tabs mb-3" id="mainTabs" role="tablist">
+    <li class="nav-item"><a class="nav-link active" data-bs-toggle="tab" href="#tab-search">Поиск Checko</a></li>
+    <li class="nav-item"><a class="nav-link" data-bs-toggle="tab" href="#tab-companies">Компании</a></li>
+  </ul>
+
+  <div class="tab-content">
+
+    <div class="tab-pane fade show active" id="tab-search">
+      <h4>Вставь HTML выдачи Checko</h4>
+      <textarea id="htmlInput" class="form-control" rows="10" placeholder="Вставь HTML страницы /search/advanced…"></textarea>
+      <button class="btn btn-primary mt-2" id="btnSearch">Сохранить в БД</button>
+      <pre id="searchResult" class="mt-3 bg-light p-2"></pre>
+    </div>
+
+    <div class="tab-pane fade" id="tab-companies">
+      <h4>Компании</h4>
+      <button class="btn btn-secondary btn-sm mb-2" id="btnReload">Обновить</button>
+      <a class="btn btn-success btn-sm mb-2" href="/api/export.csv">Скачать CSV</a>
+      <table class="table table-sm table-striped" id="companiesTable">
+        <thead>
+          <tr>
+            <th>ИНН</th><th>Название</th><th>Статус</th><th>РКН</th><th>Действия</th>
+          </tr>
+        </thead>
+        <tbody></tbody>
+      </table>
+    </div>
+
+  </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+<script>
+async function loadCompanies() {
+  const res = await fetch('/api/companies');
+  const rows = await res.json();
+  const tbody = document.querySelector('#companiesTable tbody');
+  tbody.innerHTML = '';
+  for (const r of rows) {
+    const tr = document.createElement('tr');
+    tr.innerHTML = `
+      <td>${r.inn || ''}</td>
+      <td><a href="/company/${r.inn}">${r.name_short || ''}</a></td>
+      <td><code>${r.enrich_status || ''}</code></td>
+      <td>${r.rkn_status || ''}</td>
+      <td>
+        <button class="btn btn-sm btn-outline-primary" onclick="enrichChecko('${r.inn}')">Checko</button>
+        <button class="btn btn-sm btn-outline-secondary" onclick="enrichRkn('${r.inn}')">РКН</button>
+      </td>`;
+    tbody.appendChild(tr);
+  }
+}
+
+async function enrichChecko(inn) {
+  const fd = new FormData();
+  fd.append('inn', inn);
+  const res = await fetch('/api/checko/enrich', { method: 'POST', body: fd });
+  const j = await res.json();
+  alert('Checko: ' + JSON.stringify(j));
+  loadCompanies();
+}
+
+async function enrichRkn(inn) {
+  const fd = new FormData();
+  fd.append('inn', inn);
+  const res = await fetch('/api/rkn/enrich', { method: 'POST', body: fd });
+  const j = await res.json();
+  alert('РКН: ' + JSON.stringify(j));
+  loadCompanies();
+}
+
+document.getElementById('btnSearch').addEventListener('click', async () => {
+  const html = document.getElementById('htmlInput').value;
+  const fd = new FormData();
+  fd.append('html', html);
+  const res = await fetch('/api/checko/search', { method: 'POST', body: fd });
+  const j = await res.json();
+  document.getElementById('searchResult').textContent = JSON.stringify(j, null, 2);
+});
+
+document.getElementById('btnReload').addEventListener('click', loadCompanies);
+
+loadCompanies();
+</script>
+</body>
+</html>

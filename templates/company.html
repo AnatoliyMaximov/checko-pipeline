@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <title>Карточка компании</title>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+</head>
+<body>
+<nav class="navbar navbar-dark bg-dark mb-4">
+  <div class="container-fluid">
+    <a class="navbar-brand" href="/">← Назад</a>
+    <span class="navbar-text text-white">Карточка компании</span>
+  </div>
+</nav>
+
+<div class="container" id="app">
+  <h2 id="name">Загрузка…</h2>
+  <div id="status" class="mb-3"></div>
+
+  <div class="row">
+    <div class="col-md-6">
+      <h5>Реквизиты</h5>
+      <table class="table table-sm" id="requisites"></table>
+    </div>
+    <div class="col-md-6">
+      <h5>Финансы</h5>
+      <table class="table table-sm" id="finances"></table>
+    </div>
+  </div>
+
+  <h5>Руководство и учредители</h5>
+  <table class="table table-sm" id="persons"></table>
+
+  <h5>Контакты</h5>
+  <table class="table table-sm" id="contacts"></table>
+
+  <h5>РКН</h5>
+  <table class="table table-sm" id="rkn"></table>
+</div>
+
+<script>
+const INN = "{{ inn }}";
+
+function row(k, v) {
+  if (!v) return '';
+  return `<tr><th class="w-50">${k}</th><td>${v}</td></tr>`;
+}
+
+async function load() {
+  const res = await fetch('/api/company/' + INN);
+  if (!res.ok) { document.getElementById('app').innerHTML = 'Компания не найдена'; return; }
+  const d = await res.json();
+  const c = d.company;
+
+  document.getElementById('name').textContent = c.name_short || c.name_full || INN;
+  document.getElementById('status').innerHTML =
+    `<span class="badge bg-secondary">${c.enrich_status || ''}</span> ` +
+    `<span class="badge bg-info text-dark">РКН: ${c.rkn_status || '—'}</span>`;
+
+  document.getElementById('requisites').innerHTML =
+    row('ИНН', c.inn) + row('ОГРН', c.ogrn) + row('КПП', c.kpp) + row('ОКПО', c.okpo) +
+    row('Полное название', c.name_full) + row('Дата регистрации', c.reg_date) +
+    row('ОКВЭД', c.okved_main) + row('Деятельность', c.activity) +
+    row('Адрес', c.address);
+
+  document.getElementById('finances').innerHTML =
+    row('Выручка', c.revenue) + row('Чистая прибыль', c.profit) +
+    row('Капитал', c.capital) + row('Активы', c.assets) +
+    row('Собственный капитал', c.own_capital) +
+    row('Численность', c.employees) + row('МСП', c.smb) +
+    row('Налоги', c.taxes);
+
+  let ph = '';
+  for (const p of d.persons) {
+    ph += `<tr><td>${p.role || ''}</td><td>${p.fio || ''}</td><td>${p.inn || ''}</td><td>${p.share || ''}</td><td><span class="badge bg-light text-dark">${p.source || ''}</span></td></tr>`;
+  }
+  document.getElementById('persons').innerHTML =
+    '<thead><tr><th>Роль</th><th>ФИО</th><th>ИНН</th><th>Доля</th><th>Источник</th></tr></thead><tbody>' + (ph || '<tr><td colspan="5">Нет данных</td></tr>') + '</tbody>';
+
+  let ch = '';
+  for (const x of d.contacts) {
+    ch += `<tr><td>${x.type}</td><td>${x.value}</td><td><span class="badge bg-light text-dark">${x.source || ''}</span></td></tr>`;
+  }
+  document.getElementById('contacts').innerHTML =
+    '<thead><tr><th>Тип</th><th>Значение</th><th>Источник</th></tr></thead><tbody>' + (ch || '<tr><td colspan="3">Нет данных</td></tr>') + '</tbody>';
+
+  document.getElementById('rkn').innerHTML =
+    row('Рег. номер', c.rkn_regnum) + row('Статус', c.rkn_status) +
+    row('Телефон', c.rkn_phone) + row('Email', c.rkn_email) +
+    row('Адрес', c.rkn_address) + row('Ответственный', c.rkn_responsible) +
+    row('Цель обработки', c.rkn_purpose);
+}
+load();
+</script>
+</body>
+</html>

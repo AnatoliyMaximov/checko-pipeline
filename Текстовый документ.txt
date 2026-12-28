@@ -1,0 +1,515 @@
+
+Таблица компаний
+Инфобезопасность детей
+Ноды ComfyUI
+Свой VPN для Telegram
+Игровые технологии в обучении
+Поиск свежих работ по цифровой безопасности
+Пинг принят
+1
+Таблица организаций Таганрога
+Digital literacy school article
+Выжимка курса
+Умею
+VPN工作原理
+Нет, не генерирую
+Запоминание блоков тематического планирования
+Помощь в редактировании файлов
+Создание промта для игры с Кандинским
+Генерация изображений и помощь в визуализации
+Доказательство строгого порядка отношения
+Вычисление сочетания \( C_{12}^5 \)
+Как составить промт для ИИ
+Приветствие и предложение общения на русском
+Таблица компаний
+Отлично. Шаг 54 — modules\infer_columns.py: эвристики определения типа колонки по содержимому + голосование, порог 90%. Плюс функция infer_mapping() (заполняет column_map) и normalize_by_map() (нормализация по column_map).
+
+Открой Блокнот, создай C:\Projects\checko-pipeline\modules\infer_columns.py:
+
+python
+# -*- coding: utf-8 -*-
+import re
+from modules import storage
+
+# порог уверенности
+THRESHOLD = 0.9
+
+
+def _clean(v):
+    return (v or '').strip()
+
+
+def _is_inn(v):
+    v = re.sub(r'\s|-', '', _clean(v))
+    return bool(re.fullmatch(r'\d{10}|\d{12}', v))
+
+
+def _is_ogrn(v):
+    v = re.sub(r'\s|-', '', _clean(v))
+    return bool(re.fullmatch(r'\d{13}', v))
+
+
+def _is_kpp(v):
+    v = re.sub(r'\s|-', '', _clean(v))
+    return bool(re.fullmatch(r'\d{9}', v))
+
+
+def _is_date(v):
+    v = _clean(v)
+    return bool(
+        re.fullmatch(r'\d{2}\.\d{2}\.\d{4}', v)
+        or re.fullmatch(r'\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}', v)
+        or re.fullmatch(r'\d{4}-\d{2}-\d{2}', v)
+    )
+
+
+def _is_email(v):
+    return bool(re.search(r'[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}', _clean(v)))
+
+
+def _is_phone(v):
+    v = _clean(v)
+    if not v:
+        return False
+    if re.search(r'(\+?7|8)\s*[\(\-]?\d{3,4}[\)\-]?\s*\d{2,3}[\-\s]?\d{2,3}', v):
+        return True
+    return False
+
+
+def _is_address(v):
+    v = _clean(v)
+    if not v:
+        return False
+    if re.match(r'\d{6}', v):
+        return True
+    low = v.lower()
+    return any(k in low for k in ('обл', 'г.', 'ул.', 'д.', 'пер.', 'ш.', 'пр-кт', 'проспект', 'помещ', 'офис', 'корп'))
+
+
+def _is_name(v):
+    v = _clean(v)
+    if not v:
+        return False
+    if any(k in v for k in ('ООО', 'АО', 'ЗАО', 'ПАО', 'ОАО', 'ИП ', 'НКО', 'МУП', 'ГУП', 'ФГУП', 'ТСЖ')):
+        return True
+    if '"' in v or '«' in v:
+        return True
+    return False
+
+
+def _is_fio(v):
+    v = _clean(v)
+    if not v:
+        return False
+    words = v.split()
+    if len(words) < 2 or len(words) > 4:
+        return False
+    return all(w and w[0].isupper() for w in words)
+
+
+def _is_activity(v):
+    v = _clean(v)
+    if len(v) < 15:
+        return False
+    if _is_address(v) or _is_name(v):
+        return False
+    return True
+
+
+def _is_rkn_regnum(v):
+    v = _clean(v)
+    return bool(re.fullmatch(r'\d{2}-\d{2}-\d{6}|\d{2}-\d{7}', v))
+
+
+CHECKS = [
+    ('inn', _is_inn),
+    ('ogrn', _is_ogrn),
+    ('kpp', _is_kpp),
+    ('rkn_regnum', _is_rkn_regnum),
+    ('reg_date', _is_date),
+    ('email', _is_email),
+    ('phone', _is_phone),
+    ('address', _is_address),
+    ('name', _is_name),
+    ('director', _is_fio),
+    ('activity', _is_activity),
+]
+
+
+def infer_column(values):
+    """Определяет тип колонки по значениям. Возвращает (field, confidence) или (None, 0)."""
+    values = [v for v in values if _clean(v)]
+    if not values:
+        return None, 0.0
+    total = len(values)
+    best = (None, 0.0)
+    for field, fn in CHECKS:
+        hits = sum(1 for v in values if fn(v))
+        conf = hits / total
+        if conf > best[1]:
+            best = (field, conf)
+    if best[1] >= THRESHOLD:
+        return best
+    return None, best[1]
+
+
+def infer_mapping(clear=True):
+    """Проходит по raw_rows, определяет тип каждой колонки, пишет в column_map."""
+    if clear:
+        storage.clear_column_map()
+    raw = storage.get_raw_rows()
+    if not raw:
+        return 0
+    # группируем по (file, sheet): собираем значения по колонкам
+    groups = {}
+    for r in raw:
+        key = (r['file_name'], r['sheet_name'])
+        try:
+            data = json.loads(r['data'])
+        except Exception:
+            continue
+        g = groups.setdefault(key, {})
+        for col, val in data.items():
+            g.setdefault(col, []).append(val)
+    count = 0
+    for (fname, sheet), cols in groups.items():
+        for col, vals in cols.items():
+            field, conf = infer_column(vals)
+            if field:
+                storage.add_column_map(fname, sheet, col, field, conf)
+                count += 1
+    return count
+
+
+import json
+
+
+def normalize_by_map():
+    """Нормализация raw_rows с использованием column_map."""
+    raw = storage.get_raw_rows()
+    cmap = storage.get_column_map()
+    # карта (file, sheet) -> {column_name: field}
+    by_file = {}
+    for m in cmap:
+        by_file.setdefault((m['file_name'], m['sheet_name']), {})[m['column_name']] = m['field']
+    count = 0
+    for r in raw:
+        try:
+            data = json.loads(r['data'])
+        except Exception:
+            continue
+        fields_map = by_file.get((r['file_name'], r['sheet_name']), {})
+        norm = {}
+        date_type = ''
+        for col, val in data.items():
+            f = fields_map.get(col)
+            if f:
+                norm[f] = val
+                if f == 'reg_date' and date_type == '':
+                    date_type = 'rkn_notification' if re.search(r'^\d{4}-\d{2}-\d{2}', val or '') else 'company_reg'
+        storage.add_normalized_row(
+            r['id'],
+            norm.get('inn', ''),
+            norm.get('name', '') or norm.get('name_short', ''),
+            norm.get('activity', ''),
+            norm.get('address', ''),
+            norm.get('director', ''),
+            norm.get('reg_date', ''),
+            date_type,
+        )
+        count += 1
+    return count
+Что делает:
+
+infer_column(values) — для колонки прогоняет все эвристики (_is_inn, _is_ogrn, _is_kpp, _is_rkn_regnum, _is_date, _is_email, _is_phone, _is_address, _is_name, _is_fio, _is_activity), считает долю совпадений, возвращает (field, confidence) с лучшим результатом. Если confidence < 0.9 — (None, conf).
+
+infer_mapping(clear=True) — группирует raw_rows по (file, sheet), для каждой колонки определяет тип, пишет в column_map (с confidence). Возвращает число опознанных колонок.
+
+normalize_by_map() — читает column_map, нормализует raw_rows по маппингу (а не по COLUMN_MAP).
+
+Проверка (на baza_3.xlsx, который уже в raw_rows):
+
+cmd
+venv\Scripts\python.exe -c "from modules import storage; from modules import infer_columns; print('inferred:', infer_columns.infer_mapping()); print(storage.get_column_map())"
+Жду вывод: сколько колонок опознано (inferred: N) и список column_map — какие колонки как определились. Пришли вывод. Если какие-то колонки не опознаны (inferred: 0 или меньше ожидаемого) — посмотрим, какие именно, и поправим эвристики/порог.
+
+Отлично — inferred: 14 колонок опознано, по трём листам baza_3.xlsx:
+
+Исходник Таганрог: номер→phone, почта→email, инн→inn, вид деятельности→activity (4)
+
+Изменённый: фио→director, номер→phone, почта→email, инн→inn, вид деятельности→activity (5)
+
+Исходник Неклиновка: фио→director, номер→phone, почта→email, инн→inn, вид деятельности→activity (5)
+
+Но есть проблема: в column_map нет названия (name_short) и адреса (address). Значит, в baza_3.xlsx эти колонки либо называются иначе, либо их значения не подошли под эвристики (_is_name, _is_address) и не набрали 90%.
+
+Нужно посмотреть, какие колонки не опознаны (в column_map их нет) и почему. Давай проверим — выведи все колонки по листам и для каждой — лучший результат эвристики (даже если <90%):
+
+cmd
+venv\Scripts\python.exe -c "import json; from modules import storage, infer_columns; raw = storage.get_raw_rows(); groups = {}; [groups.setdefault((r['file_name'], r['sheet_name']), {}).setdefault(c, []).append(v) for r in raw for c, v in json.loads(r['data']).items()]; [print(f, '|', s, '|', c, '→', infer_columns.infer_column(vals)) for (f, s), cols in groups.items() for c, vals in cols.items()]"
+Пришли вывод — увидим, какие колонки не опознаны (например, название, адрес) и какой у них лучший confidence. После этого:
+
+либо поправим эвристики (например, _is_name не ловит названия без ООО/кавычек);
+
+либо понизим порог для конкретных полей;
+
+либо вручную добавим в column_map (если знаем, что это за колонка).
+
+Жду.
+
+C:\Projects\checko-pipeline>venv\Scripts\python.exe -c "import json; from modules import storage, infer_columns; raw = storage.get_raw_rows(); groups = {}; [groups.setdefault((r['file_name'], r['sheet_name']), {}).setdefault(c, []).append(v) for r in raw for c, v in json.loads(r['data']).items()]; [print(f, '|', s, '|', c, '→', infer_columns.infer_column(vals)) for (f, s), cols in groups.items() for c, vals in cols.items()]"
+baza_3.xlsx | Исходник Таганрог | фио → (None, 0.0)
+baza_3.xlsx | Исходник Таганрог | номер → ('phone', 1.0)
+baza_3.xlsx | Исходник Таганрог | почта → ('email', 1.0)
+baza_3.xlsx | Исходник Таганрог | инн → ('inn', 1.0)
+baza_3.xlsx | Исходник Таганрог | вид деятельности → ('activity', 0.9911504424778761)
+baza_3.xlsx | Исходник Таганрог | ркн в порядке → (None, 0.0)
+baza_3.xlsx | Изменённый | фио → ('director', 0.9918032786885246)
+baza_3.xlsx | Изменённый | номер → ('phone', 1.0)
+baza_3.xlsx | Изменённый | почта → ('email', 1.0)
+baza_3.xlsx | Изменённый | инн → ('inn', 1.0)
+baza_3.xlsx | Изменённый | вид деятельности → ('activity', 0.9911504424778761)
+baza_3.xlsx | Изменённый | ркн в порядке → (None, 0.0)
+baza_3.xlsx | Исходник Неклиновка | фио → ('director', 1.0)
+baza_3.xlsx | Исходник Неклиновка | номер → ('phone', 1.0)
+baza_3.xlsx | Исходник Неклиновка | почта → ('email', 1.0)
+baza_3.xlsx | Исходник Неклиновка | инн → ('inn', 1.0)
+baza_3.xlsx | Исходник Неклиновка | вид деятельности → ('activity', 1.0)
+baza_3.xlsx | Исходник Неклиновка | ркн в порядке → (None, 0.0)
+
+C:\Projects\checko-pipeline>
+Видно: колонки фио (на листе «Исходник Таганрог») и ркн в порядке не опознаны (None, 0.0). Причём:
+
+фио на двух других листах опознано как director (0.99, 1.0), а на «Исходник Таганрог» — нет (0.0). Значит, там в колонке фио значения не похожи на ФИО — скорее всего, там не ФИО, а что-то другое (или пусто/мусор). Это как раз тот случай, когда колонка называется фио, но по содержимому — не ФИО.
+
+ркн в порядке — None, 0.0 на всех листах. Значит, там значения — не подходят ни под одну эвристику (например, «да»/«нет», «в порядке»/«не в порядке», или пусто).
+
+Что делаем:
+
+Посмотреть, что реально в этих колонках (первые значения). Выполни:
+
+cmd
+venv\Scripts\python.exe -c "import json; from modules import storage; raw = storage.get_raw_rows(); vals = [json.loads(r['data']).get('ркн в порядке', '') for r in raw]; print('rkn:', [v for v in vals if v][:10]); vals2 = [json.loads(r['data']).get('фио', '') for r in raw if r['sheet_name']=='Исходник Таганрог']; print('fio:', [v for v in vals2 if v][:10])"
+Пришли вывод — увидим, что за значения. После этого решим:
+
+если ркн в порядке — это «да/нет» или «в порядке/не в порядке», это не поле для companies, а служебная пометка. Можно игнорировать (не добавлять в маппинг) или сохранить в raw_rows (как есть).
+
+если фио на «Исходник Таганрог» — это не ФИО (например, должность или что-то ещё), то эвристика правильно не опознала. Но раз колонка называется фио, можно вручную добавить в column_map (фио → director), если ты уверен, что это ФИО (просто с другим форматом).
+
+Жду вывод — и решим, что делать с этими двумя колонками.
+
+C:\Projects\checko-pipeline>venv\Scripts\python.exe -c "import json; from modules import storage; raw = storage.get_raw_rows(); vals = [json.loads(r['data']).get('ркн в порядке', '') for r in raw]; print('rkn:', [v for v in vals if v][:10]); vals2 = [json.loads(r['data']).get('фио', '') for r in raw if r['sheet_name']=='Исходник Таганрог']; print('fio:', [v for v in vals2 if v][:10])"
+rkn: ['Нет', 'Нет', 'нет', 'Нет', 'Нет', 'Нет', 'Нет', 'Да', 'Нет', 'Нет']
+fio: ['ФИО', 'ФИО', 'ФИО', 'ФИО', 'ФИО', 'ФИО', 'ФИО', 'ФИО', 'ФИО', 'ФИО']
+
+C:\Projects\checko-pipeline>
+Понял, что там:
+
+ркн в порядке — значения «Да»/«Нет» (регистр разный). Это служебная пометка (в порядке / не в порядке), не поле для companies. Можно игнорировать (не добавлять в column_map), но сохранить в raw_rows (как есть). Или, если хочешь, сохранять как tags/segment (например, rkn_ok). Но пока — просто игнорируем.
+
+фио на листе «Исходник Таганрог» — значения «ФИО» (просто слово «ФИО» в каждой строке, видимо, шаблон/заглушка). Это не настоящие ФИО, поэтому эвристика правильно не опознала. Значит, колонка фио там пустая по смыслу — реальных ФИО нет. Игнорируем (в column_map не добавляем, значения остаются в raw_rows).
+
+Итог: обе колонки — не поля для companies, их можно не маппить. В column_map их нет — и правильно. Значит, infer_columns отработал корректно: опознал 14 колонок (ИНН, телефон, email, деятельность, ФИО-директор), а ркн в порядке и фио-заглушку — нет.
+
+Что дальше:
+
+Нормализация по column_map — прогнать normalize_by_map() на baza_3.xlsx и посмотреть, что получится в normalized_rows (ИНН, название, деятельность, адрес, директор, дата). Но у нас в column_map нет name_short и address — значит, в normalized_rows они будут пустые. Это ожидаемо: в baza_3.xlsx, видимо, нет колонок с названием и адресом (или они называются так, что эвристики не сработали). Проверим.
+
+Валидация — прогнать validate.py и посмотреть, что скажет.
+
+Давай сначала прогоним нормализацию и валидацию на baza_3.xlsx (по column_map), чтобы увидеть, что получилось:
+
+cmd
+venv\Scripts\python.exe -c "from modules import storage; storage.clear_normalized_rows(); storage.clear_validation_report(); from modules import infer_columns; print('norm:', infer_columns.normalize_by_map())"
+venv\Scripts\python.exe validate.py
+Жду вывод: norm: (сколько нормализовано) и Проблем: (сколько проблем). Пришли — посмотрим, что в validation (особенно «нет названия» — их должно быть много, т.к. name_short не сматчился).
+
+После этого можно:
+
+либо добавить в column_map вручную name_short/address (если в baza_3 есть такие колонки, но с другими названиями — например, «наименование», «юр. адрес»);
+
+либо оставить как есть — в baza_3 этих полей нет, и это нормально (они заполнятся при обогащении Checko).
+
+Пришли вывод.
+
+C:\Projects\checko-pipeline>venv\Scripts\python.exe -c "from modules import storage; storage.clear_normalized_rows(); storage.clear_validation_report(); from modules import infer_columns; print('norm:', infer_columns.normalize_by_map())"
+norm: 272
+
+C:\Projects\checko-pipeline>venv\Scripts\python.exe validate.py
+Проблем: 396
+Отчёт: C:\Projects\checko-pipeline\data\output\validation_20261228_144802.txt
+
+C:\Projects\checko-pipeline
+Хм, norm: 272, а проблем всё те же 396 — хотя в baza_3.xlsx строк должно быть ~180? И отчёт тот же (похоже, validate.py смотрит normalized_rows, а там после clear_normalized_rows() + normalize_by_map() 272 строки). Давай посмотрим отчёт — что там:
+
+cmd
+type data\output\validation_20261228_144802.txt | more
+Или первые 30 строк:
+
+cmd
+venv\Scripts\python.exe -c "p='data/output/validation_20261228_144802.txt'; print(''.join(open(p, encoding='utf-8').readlines()[:30]))"
+Пришли вывод. Скорее всего, там опять много «нет названия» (т.к. name_short не сматчился — колонки названия в baza_3 нет) и дубли ИНН (потому что строки с пустым name_short всё равно имеют ИНН, и они повторяются — например, один ИНН на несколько строк).
+
+Что важно понять: baza_3.xlsx — это выгрузка без названия и адреса (только ИНН, ФИО, телефон, email, деятельность, «ркн в порядке»). Поэтому:
+
+«нет названия» — ожидаемо (название появится при обогащении Checko);
+
+дубли ИНН — если в базе один ИНН на несколько строк (например, разные филиалы или дубли), это нормально.
+
+Пришли первые 30 строк отчёта — посмотрим, что там, и решим, что делать дальше (например, не считать «нет названия» проблемой для баз без названия).
+
+Вижу, что отчёт тот же самый (396 проблем, те же ID). Это значит, что normalize_by_map() не перезаписал normalized_rows — старые записи (от предыдущей нормализации по COLUMN_MAP) остались, и новые добавились поверх (ID 1062+). А старые (790–1061) — с пустым name_short, потому что COLUMN_MAP не сматчил название.
+
+Проблема: validate.py читает все normalized_rows (и старые, и новые). Нужно перед normalize_by_map() очистить normalized_rows (и validation_report).
+
+Давай сделаем чисто:
+
+cmd
+venv\Scripts\python.exe -c "from modules import storage; storage.clear_normalized_rows(); storage.clear_validation_report(); print('cleared')"
+venv\Scripts\python.exe -c "from modules import infer_columns; print('norm:', infer_columns.normalize_by_map())"
+venv\Scripts\python.exe validate.py
+Жду вывод: norm: (сколько нормализовано) и Проблем: (сколько проблем). После очистки normalized_rows должно быть ровно столько, сколько строк в baza_3.xlsx (272?), и проблем будет меньше — только те, что реально есть в baza_3 (например, дубли ИНН).
+
+Важно: в baza_3.xlsx нет колонки с названием (мы это выяснили — name_short не сматчился, потому что колонки «название» там нет). Значит, «нет названия» будет для всех строк — это ожидаемо. Но если после очистки norm: = 272 и проблем меньше (например, только дубли ИНН, а «нет названия» — 272), то это нормально для этой базы: название появится при обогащении Checko.
+
+Пришли вывод после очистки.
+
+C:\Projects\checko-pipeline>
+C:\Projects\checko-pipeline>venv\Scripts\python.exe -c "from modules import storage; storage.clear_normalized_rows(); storage.clear_validation_report(); print('cleared')"
+cleared
+
+C:\Projects\checko-pipeline>venv\Scripts\python.exe -c "from modules import infer_columns; print('norm:', infer_columns.normalize_by_map())"
+norm: 272
+
+C:\Projects\checko-pipeline>venv\Scripts\python.exe validate.py
+После norm: 272 команда validate.py не вывела результат — возможно, он ещё выполняется или вывод не попал. Подожди пару секунд и пришли вывод (или выполни ещё раз):
+
+cmd
+venv\Scripts\python.exe validate.py
+Жду Проблем: N и путь к отчёту. После этого посмотрим, что в отчёте (первые строки статистики), и решим, что делать с «нет названия» — это ожидаемо для baza_3 (там нет колонки названия).
+
+C:\Projects\checko-pipeline>venv\Scripts\python.exe validate.py
+Проблем: 396
+Отчёт: C:\Projects\checko-pipeline\data\output\validation_20261228_144944.txt
+
+C:\Projects\checko-pipeline>
+Странно: после очистки normalized_rows (272) и validate.py снова 396 проблем — это значит, что validate.py смотрит не на normalized_rows, а на что-то другое. Или в validate.py осталась старая логика (которая читает validation_report из БД, а не normalized_rows).
+
+Давай проверим:
+
+cmd
+venv\Scripts\python.exe -c "from modules import storage; n = storage.get_normalized_rows(); print('normalized_rows:', len(n)); v = storage.get_validation_report(); print('validation_report:', len(v))"
+Пришли вывод — увидим, сколько реально в normalized_rows и validation_report. Если normalized_rows = 272, а validation_report = 396 — значит, validate.py пишет в validation_report из старого (или дублирует). Если normalized_rows = 396 — значит, normalize_by_map() добавил 272 к старым 124 (не очистил). Но мы же делали clear_normalized_rows() — должно быть 272.
+
+Проверь validate.py — открой и посмотри, что там. Возможно, он использует COLUMN_MAP или читает normalized_rows без учёта date_type. Пришли первые 30 строк validate.py — я посмотрю, что там. Или просто выведи:
+
+cmd
+type validate.py
+Пришли вывод.
+
+Так, объясни, что происходит?
+Объясняю, что происходит.
+
+Что мы сделали
+baza_3.xlsx загрузили в raw_rows — 272 строки.
+
+infer_mapping() определил 14 колонок (ИНН, телефон, email, деятельность, ФИО-директор — по листам).
+
+normalize_by_map() разложил raw_rows по normalized_rows — 272 строки.
+
+validate.py прогнал валидацию и выдал 396 проблем.
+
+Почему 396, а не меньше
+396 проблем — это не 396 строк. Одна строка может дать несколько проблем. Смотрим статистику из отчёта:
+
+272 × «нет названия» — по одной на каждую строку. Это потому, что в baza_3.xlsx нет колонки с названием (мы это выяснили: name_short не сматчился, колонка «фио» там — заглушка «ФИО», а не название). Значит, у всех 272 строк name_short пустой → 272 проблемы.
+
+124 × «дубль ИНН» — это потому, что в baza_3.xlsx один ИНН встречается в нескольких строках (например, одна компания — несколько листов/филиалов/строк). Валидация считает каждое повторение дублем. 124 дубля — это 124 строки, у которых ИНН уже встречался раньше.
+
+272 + 124 = 396. Всё сходится.
+
+Что это значит
+«Нет названия» (272) — это ожидаемо для baza_3: в этой базе нет названий, они появятся при обогащении Checko. Это не ошибка данных, а особенность базы.
+
+«Дубль ИНН» (124) — это реальные дубли в baza_3: один ИНН на несколько строк. Нужно понять, почему (одна компания в разных листах? разные филиалы? ошибка выгрузки?).
+
+Что делаем дальше
+Проверить дубли — вывести, какие ИНН дублируются и в каких строках:
+
+cmd
+venv\Scripts\python.exe -c "from modules import storage; from collections import Counter; rows = storage.get_normalized_rows(); c = Counter(r['inn'] for r in rows if r['inn']); dup = {k: v for k, v in c.items() if v > 1}; print('дублей ИНН:', len(dup)); [print(k, v) for k, v in list(dup.items())[:10]]"
+Пришли вывод — увидим, какие ИНН дублируются и сколько раз.
+
+Решить, что делать с «нет названия» — для баз без названия (как baza_3) это нормально. Можно:
+
+не считать «нет названия» проблемой, если в column_map нет колонки name_short (т.е. база изначально без названий);
+
+или оставить — тогда отчёт будет показывать 272 «нет названия», и это будет видно.
+
+Решить, что делать с дублями ИНН — варианты:
+
+оставить (в companies будет одна запись на ИНН, upsert обновит);
+
+пометить как «дубль» и не импортировать;
+
+разобраться, почему дубли (может, в baza_3 одна компания на нескольких листах — «Исходник Таганрог», «Изменённый», «Исходник Неклиновка» — и это нормально).
+
+Скажи, что делаем: смотрим дубли, или сначала решаем, как валидация должна относиться к «нет названия» (пропускать, если колонки нет)?
+
+main()
+C:\Projects\checko-pipeline>venv\Scripts\python.exe -c "from modules import storage; from collections import Counter; rows = storage.get_normalized_rows(); c = Counter(r['inn'] for r in rows if r['inn']); dup = {k: v for k, v in c.items() if v > 1}; print('дублей ИНН:', len(dup)); [print(k, v) for k, v in list(dup.items())[:10]]"
+дублей ИНН: 120
+6154160816 2
+6163208052 2
+6195000018 3
+6150098839 2
+6166094195 2
+6164001491 2
+6168016146 2
+6125029038 2
+6162027536 2
+6163127974 2
+
+C:\Projects\checko-pipeline>
+Итак, 120 ИНН дублируются в baza_3.xlsx (из 272 строк). Например, 6195000018 встречается 3 раза, остальные — по 2. Это значит, что в базе одна и та же компания (по ИНН) есть в нескольких строках — скорее всего, на разных листах («Исходник Таганрог», «Изменённый», «Исходник Неклиновка») или в разных строках одного листа (например, разные контакты/филиалы).
+
+Что это значит:
+
+В raw_rows — все строки как есть (дубли сохраняются).
+
+В normalized_rows — тоже все строки (валидация видит дубли).
+
+При импорте в companies — upsert_from_search по ИНН оставит одну запись на ИНН (обновит последней строкой). Дубли схлопнутся.
+
+Что делать с дублями:
+
+Оставить как есть — валидация показывает дубли (это факт: в базе есть повторы), при импорте они схлопнутся. Отчёт — для информации.
+
+Пометить дубли — добавить в validation_report пометку «дубль», но не считать это ошибкой (например, отдельный тип warning).
+
+Не считать дубль проблемой — если ИНН повторяется, но строки различаются (разные контакты/филиалы), это нормально. Дубль — только если все поля совпадают.
+
+Вопрос: что ты хочешь видеть в отчёте по дублям?
+
+«Дубль ИНН» как сейчас (факт повтора) — но тогда 120 проблем, и это нормально для этой базы;
+
+«Дубль ИНН + все поля совпадают» — только полные дубли (если такие есть);
+
+Не показывать дубли — не считать проблемой (при импорте схлопнутся).
+
+Плюс «нет названия» (272) — это ожидаемо для baza_3 (в ней нет колонки названия). Можно:
+
+не считать проблемой, если в column_map нет колонки name_short (база изначально без названий);
+
+оставить — отчёт покажет 272 «нет названия», и это будет видно.
+
+Скажи, как хочешь:
+
+Дубли ИНН — показывать (как сейчас), или только полные дубли, или не показывать?
+
+«Нет названия» — показывать или не считать проблемой, если колонки названия в базе нет?
+
+От этого зависит, как поправить validate.py. После этого — прогоним на baza_3 и увидим «чистый» отчёт.
+
+Лимит использования исчерпан. Он восстановится 28.12.2026 в 20:00
+
