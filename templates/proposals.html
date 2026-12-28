@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <title>Предложения по слиянию</title>
+    <style>
+        * { box-sizing: border-box; }
+        body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; margin: 0; padding: 20px; background: #f5f5f5; }
+        .container { max-width: 1400px; margin: 0 auto; }
+        h1 { margin: 0 0 20px; color: #333; }
+        .stats { display: flex; gap: 15px; margin-bottom: 20px; flex-wrap: wrap; }
+        .stat-card { background: white; padding: 15px 20px; border-radius: 8px; box-shadow: 0 2px 4px rgba(0,0,0,0.1); }
+        .stat-card .label { color: #666; font-size: 12px; text-transform: uppercase; }
+        .stat-card .value { font-size: 24px; font-weight: bold; color: #333; margin-top: 5px; }
+        .controls { background: white; padding: 15px 20px; border-radius: 8px; box-shadow: 0 2px 4px rgba(0,0,0,0.1); margin-bottom: 20px; display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+        .controls select, .controls input { padding: 8px 12px; border: 1px solid #ddd; border-radius: 4px; font-size: 14px; }
+        .controls button { padding: 8px 16px; border: none; border-radius: 4px; cursor: pointer; font-size: 14px; font-weight: 500; }
+        .btn-primary { background: #007bff; color: white; }
+        .btn-primary:hover { background: #0056b3; }
+        .btn-success { background: #28a745; color: white; }
+        .btn-success:hover { background: #1e7e34; }
+        .btn-danger { background: #dc3545; color: white; }
+        .btn-danger:hover { background: #c82333; }
+        .btn-warning { background: #ffc107; color: #333; }
+        .btn-warning:hover { background: #e0a800; }
+        .btn-secondary { background: #6c757d; color: white; }
+        .btn-secondary:hover { background: #545b62; }
+        table { width: 100%; border-collapse: collapse; background: white; border-radius: 8px; overflow: hidden; box-shadow: 0 2px 4px rgba(0,0,0,0.1); }
+        th, td { padding: 12px 15px; text-align: left; border-bottom: 1px solid #eee; }
+        th { background: #f8f9fa; font-weight: 600; color: #555; font-size: 13px; text-transform: uppercase; }
+        tr:hover { background: #f8f9fa; }
+        .type-badge { display: inline-block; padding: 3px 8px; border-radius: 12px; font-size: 11px; font-weight: 600; text-transform: uppercase; }
+        .type-add_new { background: #d4edda; color: #155724; }
+        .type-add { background: #cce5ff; color: #004085; }
+        .type-update { background: #fff3cd; color: #856404; }
+        .old-val { color: #dc3545; text-decoration: line-through; }
+        .new-val { color: #28a745; font-weight: 500; }
+        .empty-val { color: #999; font-style: italic; }
+        .actions { display: flex; gap: 5px; }
+        .actions button { padding: 5px 10px; font-size: 12px; }
+        .message { padding: 12px 20px; border-radius: 8px; margin-bottom: 20px; display: none; }
+        .message.success { background: #d4edda; color: #155724; border: 1px solid #c3e6cb; display: block; }
+        .message.error { background: #f8d7da; color: #721c24; border: 1px solid #f5c6cb; display: block; }
+        .message.info { background: #d1ecf1; color: #0c5460; border: 1px solid #bee5eb; display: block; }
+        .loading { text-align: center; padding: 40px; color: #666; }
+        .nav { margin-bottom: 20px; }
+        .nav a { color: #007bff; text-decoration: none; margin-right: 15px; }
+        .nav a:hover { text-decoration: underline; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="nav">
+            <a href="/">← На главную</a>
+            <a href="/proposals">Предложения</a>
+        </div>
+        
+        <h1>Предложения по слиянию</h1>
+        
+        <div id="message" class="message"></div>
+        
+        <div class="stats" id="stats">
+            <div class="stat-card">
+                <div class="label">Всего pending</div>
+                <div class="value" id="stat-pending">—</div>
+            </div>
+            <div class="stat-card">
+                <div class="label">Новые компании</div>
+                <div class="value" id="stat-add_new">—</div>
+            </div>
+            <div class="stat-card">
+                <div class="label">Добавить поле</div>
+                <div class="value" id="stat-add">—</div>
+            </div>
+            <div class="stat-card">
+                <div class="label">Обновить поле</div>
+                <div class="value" id="stat-update">—</div>
+            </div>
+        </div>
+        
+        <div class="controls">
+            <label>Тип:</label>
+            <select id="filter-type">
+                <option value="">Все</option>
+                <option value="add_new">Новые компании</option>
+                <option value="add">Добавить поле</option>
+                <option value="update">Обновить поле</option>
+            </select>
+            
+            <label>ИНН:</label>
+            <input type="text" id="filter-inn" placeholder="например 6154160816" style="width: 150px;">
+            
+            <button class="btn-primary" onclick="loadProposals()">🔍 Применить фильтр</button>
+            <button class="btn-warning" onclick="generateProposals()">🔄 Перегенерировать</button>
+            <button class="btn-success" onclick="applyAll()">✅ Применить все</button>
+            <button class="btn-secondary" onclick="linkToCompanies()">🔗 Link to Companies</button>
+        </div>
+        
+        <div id="table-container">
+            <div class="loading">Загрузка...</div>
+        </div>
+    </div>
+
+    <script>
+        let currentType = '';
+        let currentInn = '';
+        
+        async function api(url, method = 'GET') {
+            const r = await fetch(url, { method });
+            return r.json();
+        }
+        
+        function showMessage(text, type = 'info') {
+            const el = document.getElementById('message');
+            el.textContent = text;
+            el.className = 'message ' + type;
+            setTimeout(() => { el.className = 'message'; }, 5000);
+        }
+        
+        async function loadStats() {
+            const data = await api('/api/proposals/stats');
+            document.getElementById('stat-pending').textContent = data.pending || 0;
+            document.getElementById('stat-add_new').textContent = data.by_type?.add_new || 0;
+            document.getElementById('stat-add').textContent = data.by_type?.add || 0;
+            document.getElementById('stat-update').textContent = data.by_type?.update || 0;
+        }
+        
+        async function loadProposals() {
+            currentType = document.getElementById('filter-type').value;
+            currentInn = document.getElementById('filter-inn').value.trim();
+            
+            let url = '/api/proposals?limit=200';
+            if (currentType) url += '&type=' + encodeURIComponent(currentType);
+            if (currentInn) url += '&inn=' + encodeURIComponent(currentInn);
+            
+            const data = await api(url);
+            renderTable(data.proposals || []);
+            await loadStats();
+        }
+        
+        function renderTable(proposals) {
+            const container = document.getElementById('table-container');
+            if (proposals.length === 0) {
+                container.innerHTML = '<div class="loading">Нет предложений</div>';
+                return;
+            }
+            
+            let html = '<table><thead><tr><th>ID</th><th>Тип</th><th>ИНН</th><th>Поле</th><th>Эталон (old)</th><th>Новое (new)</th><th>Действия</th></tr></thead><tbody>';
+            
+            for (const p of proposals) {
+                const typeClass = 'type-' + p.proposal_type;
+                const typeLabel = {
+                    'add_new': 'Новая',
+                    'add': 'Добавить',
+                    'update': 'Обновить'
+                }[p.proposal_type] || p.proposal_type;
+                
+                const oldDisplay = p.old_value 
+                    ? `<span class="old-val">${escapeHtml(p.old_value)}</span>` 
+                    : '<span class="empty-val">(пусто)</span>';
+                
+                let newDisplay;
+                if (p.proposal_type === 'add_new') {
+                    try {
+                        const obj = JSON.parse(p.new_value);
+                        const parts = Object.entries(obj).filter(([k, v]) => v).map(([k, v]) => `${k}: ${v}`);
+                        newDisplay = parts.length ? escapeHtml(parts.join('; ')) : '<span class="empty-val">(все поля пусты)</span>';
+                    } catch {
+                        newDisplay = escapeHtml(p.new_value || '');
+                    }
+                } else {
+                    newDisplay = p.new_value 
+                        ? `<span class="new-val">${escapeHtml(p.new_value)}</span>` 
+                        : '<span class="empty-val">(пусто)</span>';
+                }
+                
+                html += `<tr>
+                    <td>${p.id}</td>
+                    <td><span class="type-badge ${typeClass}">${typeLabel}</span></td>
+                    <td>${escapeHtml(p.inn || '')}</td>
+                    <td>${escapeHtml(p.field || '')}</td>
+                    <td>${oldDisplay}</td>
+                    <td>${newDisplay}</td>
+                    <td class="actions">
+                        <button class="btn-success" onclick="approve(${p.id})">✓</button>
+                        <button class="btn-danger" onclick="reject(${p.id})">✗</button>
+                    </td>
+                </tr>`;
+            }
+            
+            html += '</tbody></table>';
+            container.innerHTML = html;
+        }
+        
+        function escapeHtml(s) {
+            if (!s) return '';
+            return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+        }
+        
+        async function approve(id) {
+            const r = await api(`/api/proposals/${id}/approve`, 'POST');
+            if (r.ok) {
+                showMessage(`Предложение #${id} применено`, 'success');
+                await loadProposals();
+            } else {
+                showMessage('Ошибка: ' + (r.error || 'неизвестно'), 'error');
+            }
+        }
+        
+        async function reject(id) {
+            const r = await api(`/api/proposals/${id}/reject`, 'POST');
+            if (r.ok) {
+                showMessage(`Предложение #${id} отклонено`, 'info');
+                await loadProposals();
+            } else {
+                showMessage('Ошибка: ' + (r.error || 'неизвестно'), 'error');
+            }
+        }
+        
+        async function applyAll() {
+            if (!confirm('Применить ВСЕ pending-предложения? Это действие необратимо.')) return;
+            const r = await api('/api/proposals/apply-all', 'POST');
+            if (r.ok) {
+                showMessage(`Применено: ${r.applied}`, 'success');
+                await loadProposals();
+            } else {
+                showMessage('Ошибка: ' + (r.error || 'неизвестно'), 'error');
+            }
+        }
+        
+        async function generateProposals() {
+            if (!confirm('Перегенерировать предложения из normalized_rows? Текущие pending будут удалены.')) return;
+            const r = await api('/api/proposals/generate', 'POST');
+            if (r.ok) {
+                showMessage(`Сгенерировано: ${r.total} (${JSON.stringify(r.by_type)})`, 'success');
+                await loadProposals();
+            } else {
+                showMessage('Ошибка: ' + (r.error || 'неизвестно'), 'error');
+            }
+        }
+        
+        async function linkToCompanies() {
+            const r = await api('/api/link-to-companies', 'POST');
+            if (r.ok) {
+                showMessage(`Linked: ${r.linked}, needs_review: ${r.needs_review}`, 'success');
+                await loadStats();
+            } else {
+                showMessage('Ошибка: ' + (r.error || 'неизвестно'), 'error');
+            }
+        }
+        
+        // Инициализация
+        loadProposals();
+    </script>
+</body>
+</html>

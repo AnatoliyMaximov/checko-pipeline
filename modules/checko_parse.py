@@ -247,3 +247,29 @@ def parse_and_save(inn):
 
     print(f'[checko_parse] {inn}: company_id={cid}, persons={len(parsed["persons"])}, contacts={len(parsed["contacts"])}, status={company_data["enrich_status"]}')
     return cid
+
+def parse_and_save_from_html(inn, html):
+    """Парсит HTML карточки Checko (переданный напрямую) и сохраняет в БД."""
+    parsed = parse_company_page(html)
+    
+    company_data = parsed['company']
+    company_data['inn'] = company_data.get('inn') or inn
+    
+    # Статус: fully_done, если РКН уже был; иначе checko_done
+    cur = storage.get_company(company_data['inn'])
+    if cur and (cur.get('rkn_status') in ('parsed', 'found') or cur.get('rkn_regnum')):
+        company_data['enrich_status'] = 'fully_done'
+    else:
+        company_data['enrich_status'] = 'checko_done'
+    
+    cid = storage.upsert_company(company_data)
+    
+    for p in parsed['persons']:
+        pid = storage.upsert_person(p['fio'], p.get('inn'), p.get('is_legal', 0))
+        storage.add_company_person(cid, pid, p['role'], p.get('share', ''), p.get('since', ''), 'checko')
+    
+    for c in parsed['contacts']:
+        storage.add_contact(cid, c['type'], c['value'], 'checko')
+    
+    print(f'[checko_parse] {inn}: company_id={cid}, persons={len(parsed["persons"])}, contacts={len(parsed["contacts"])}, status={company_data["enrich_status"]}')
+    return cid

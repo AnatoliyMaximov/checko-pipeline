@@ -36,6 +36,30 @@
 
   <h5>РКН</h5>
   <table class="table table-sm" id="rkn"></table>
+
+  <hr>
+
+  <div class="card bg-light mb-4">
+    <div class="card-body">
+      <h5 class="card-title">🔗 Ручное обогащение через Checko</h5>
+      <p class="card-text">
+        <strong>Ссылка на Checko:</strong>
+        <a href="#" target="_blank" id="checko-link">Загрузка…</a>
+        <button class="btn btn-sm btn-outline-secondary ms-2" onclick="copyCheckoLink()">📋 Копировать</button>
+      </p>
+      <ol>
+        <li>Открой ссылку выше в новой вкладке</li>
+        <li>На странице Checko нажми <strong>Ctrl+U</strong> (просмотр исходного кода)</li>
+        <li>Выдели всё (<strong>Ctrl+A</strong>) и скопируй (<strong>Ctrl+C</strong>)</li>
+        <li>Вставь в поле ниже и нажми «Обогатить»</li>
+      </ol>
+      <textarea id="checko-html" class="form-control" rows="8" placeholder="Вставь сюда HTML страницы Checko..."></textarea>
+      <div class="mt-2">
+        <button class="btn btn-success" onclick="enrichFromHtml()">✅ Обогатить из HTML</button>
+        <span id="enrich-status" class="ms-3"></span>
+      </div>
+    </div>
+  </div>
 </div>
 
 <script>
@@ -44,6 +68,62 @@ const INN = "{{ inn }}";
 function row(k, v) {
   if (!v) return '';
   return `<tr><th class="w-50">${k}</th><td>${v}</td></tr>`;
+}
+
+function setCheckoLink(url) {
+  const el = document.getElementById('checko-link');
+  el.href = url;
+  el.textContent = url;
+}
+
+function copyCheckoLink() {
+  const link = document.getElementById('checko-link').href;
+  if (!link || link === '#') {
+    alert('Ссылка ещё не загружена');
+    return;
+  }
+  navigator.clipboard.writeText(link).then(() => {
+    alert('Ссылка скопирована!');
+  });
+}
+
+async function enrichFromHtml() {
+  const html = document.getElementById('checko-html').value;
+  const status = document.getElementById('enrich-status');
+
+  if (!html.trim()) {
+    status.textContent = '❌ Вставь HTML';
+    status.className = 'ms-3 text-danger';
+    return;
+  }
+
+  status.textContent = '⏳ Обработка...';
+  status.className = 'ms-3 text-muted';
+
+  try {
+    const formData = new FormData();
+    formData.append('html', html);
+
+    const r = await fetch('/api/company/' + INN + '/enrich-from-html', {
+      method: 'POST',
+      body: formData
+    });
+
+    const data = await r.json();
+
+    if (data.ok) {
+      status.textContent = '✅ Обновлено! company_id=' + data.company_id;
+      status.className = 'ms-3 text-success';
+      document.getElementById('checko-html').value = '';
+      setTimeout(() => location.reload(), 1500);
+    } else {
+      status.textContent = '❌ Ошибка: ' + data.error;
+      status.className = 'ms-3 text-danger';
+    }
+  } catch (e) {
+    status.textContent = '❌ Ошибка: ' + e.message;
+    status.className = 'ms-3 text-danger';
+  }
 }
 
 async function load() {
@@ -56,6 +136,15 @@ async function load() {
   document.getElementById('status').innerHTML =
     `<span class="badge bg-secondary">${c.enrich_status || ''}</span> ` +
     `<span class="badge bg-info text-dark">РКН: ${c.rkn_status || '—'}</span>`;
+
+  // Ссылка на Checko: используем checko_url из БД, иначе — поиск по ИНН
+  if (c.checko_url) {
+    let url = c.checko_url;
+    if (url.startsWith('/')) url = 'https://checko.ru' + url;
+    setCheckoLink(url);
+  } else {
+    setCheckoLink('https://checko.ru/search?query=' + INN);
+  }
 
   document.getElementById('requisites').innerHTML =
     row('ИНН', c.inn) + row('ОГРН', c.ogrn) + row('КПП', c.kpp) + row('ОКПО', c.okpo) +

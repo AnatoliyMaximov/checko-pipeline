@@ -4,99 +4,208 @@
   <meta charset="utf-8">
   <title>Checko Pipeline</title>
   <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+  <style>
+    body { background: #f8f9fa; }
+    .hero {
+      background: linear-gradient(135deg, #0d6efd 0%, #6610f2 100%);
+      color: white;
+      padding: 60px 0 40px;
+      margin-bottom: 30px;
+    }
+    .hero h1 { font-weight: 700; }
+    .hero p { opacity: 0.9; font-size: 18px; }
+    .nav-card {
+      transition: transform 0.2s, box-shadow 0.2s;
+      cursor: pointer;
+      height: 100%;
+      border: none;
+    }
+    .nav-card:hover {
+      transform: translateY(-5px);
+      box-shadow: 0 10px 25px rgba(0,0,0,0.15);
+    }
+    .nav-card .icon { font-size: 42px; margin-bottom: 10px; }
+    .nav-card .title { font-size: 20px; font-weight: 600; }
+    .nav-card .desc { color: #6c757d; font-size: 14px; }
+    .nav-card .badge-count {
+      position: absolute;
+      top: 15px;
+      right: 15px;
+      font-size: 14px;
+    }
+    .stat-box {
+      background: white;
+      border-radius: 8px;
+      padding: 15px 20px;
+      text-align: center;
+      box-shadow: 0 2px 4px rgba(0,0,0,0.05);
+    }
+    .stat-box .num { font-size: 28px; font-weight: bold; color: #0d6efd; }
+    .stat-box .label { color: #6c757d; font-size: 13px; }
+    .footer {
+      margin-top: 50px;
+      padding: 20px 0;
+      color: #6c757d;
+      font-size: 13px;
+      border-top: 1px solid #dee2e6;
+    }
+  </style>
 </head>
 <body>
-<nav class="navbar navbar-dark bg-dark mb-4">
-  <div class="container-fluid">
-    <span class="navbar-brand">Checko Pipeline</span>
+
+<nav class="navbar navbar-dark bg-dark">
+  <div class="container">
+    <a class="navbar-brand fw-bold" href="/">🔍 Checko Pipeline</a>
+    <div>
+      <a href="/dashboard" class="btn btn-outline-light btn-sm me-1">Дашборд</a>
+      <a href="/analytics" class="btn btn-outline-light btn-sm me-1">Аналитика</a>
+      <a href="/rkn-enrich" class="btn btn-outline-light btn-sm me-1">РКН</a>
+      <a href="/proposals" class="btn btn-outline-light btn-sm">Предложения</a>
+      <a href="/checko-parse" class="btn btn-outline-light btn-sm me-1">Checko HTML</a>
+    </div>
   </div>
 </nav>
 
-<div class="container">
-
-  <ul class="nav nav-tabs mb-3" id="mainTabs" role="tablist">
-    <li class="nav-item"><a class="nav-link active" data-bs-toggle="tab" href="#tab-search">Поиск Checko</a></li>
-    <li class="nav-item"><a class="nav-link" data-bs-toggle="tab" href="#tab-companies">Компании</a></li>
-  </ul>
-
-  <div class="tab-content">
-
-    <div class="tab-pane fade show active" id="tab-search">
-      <h4>Вставь HTML выдачи Checko</h4>
-      <textarea id="htmlInput" class="form-control" rows="10" placeholder="Вставь HTML страницы /search/advanced…"></textarea>
-      <button class="btn btn-primary mt-2" id="btnSearch">Сохранить в БД</button>
-      <pre id="searchResult" class="mt-3 bg-light p-2"></pre>
-    </div>
-
-    <div class="tab-pane fade" id="tab-companies">
-      <h4>Компании</h4>
-      <button class="btn btn-secondary btn-sm mb-2" id="btnReload">Обновить</button>
-      <a class="btn btn-success btn-sm mb-2" href="/api/export.csv">Скачать CSV</a>
-      <table class="table table-sm table-striped" id="companiesTable">
-        <thead>
-          <tr>
-            <th>ИНН</th><th>Название</th><th>Статус</th><th>РКН</th><th>Действия</th>
-          </tr>
-        </thead>
-        <tbody></tbody>
-      </table>
-    </div>
-
+<div class="hero">
+  <div class="container">
+    <h1>🔍 Checko Pipeline</h1>
+    <p class="mb-0">Пайплайн сбора и обогащения данных о компаниях из Checko и реестра РКН</p>
   </div>
 </div>
 
-<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+<div class="container">
+  <!-- Живые счётчики -->
+  <div class="row mb-4 g-3" id="stats-row">
+    <div class="col-6 col-md-3">
+      <div class="stat-box">
+        <div class="num" id="stat-total">—</div>
+        <div class="label">Всего компаний</div>
+      </div>
+    </div>
+    <div class="col-6 col-md-3">
+      <div class="stat-box">
+        <div class="num text-warning" id="stat-checko">—</div>
+        <div class="label">Нужен Checko</div>
+      </div>
+    </div>
+    <div class="col-6 col-md-3">
+      <div class="stat-box">
+        <div class="num text-info" id="stat-rkn">—</div>
+        <div class="label">Нужен РКН</div>
+      </div>
+    </div>
+    <div class="col-6 col-md-3">
+      <div class="stat-box">
+        <div class="num text-success" id="stat-proposals">—</div>
+        <div class="label">Предложений</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Карточки разделов -->
+  <div class="row g-4 mb-4">
+    <div class="col-md-6 col-lg-3">
+      <a href="/dashboard" class="text-decoration-none">
+        <div class="card nav-card bg-primary text-white position-relative">
+          <div class="card-body text-center">
+            <div class="icon">📊</div>
+            <div class="title">Дашборд</div>
+            <div class="desc mt-2">Общая статистика, статусы обогащения, пайплайн</div>
+          </div>
+        </div>
+      </a>
+    </div>
+
+    <div class="col-md-6 col-lg-3">
+      <a href="/analytics" class="text-decoration-none">
+        <div class="card nav-card bg-success text-white position-relative">
+          <div class="card-body text-center">
+            <div class="icon">📈</div>
+            <div class="title">Аналитика</div>
+            <div class="desc mt-2">Отрасли, регионы, финансы, полнота данных</div>
+          </div>
+        </div>
+      </a>
+    </div>
+
+    <div class="col-md-6 col-lg-3">
+      <a href="/rkn-enrich" class="text-decoration-none">
+        <div class="card nav-card bg-info text-dark position-relative">
+          <div class="card-body text-center">
+            <div class="icon">🔍</div>
+            <div class="title">Обогащение РКН</div>
+            <div class="desc mt-2">Массовый поиск регистрационных номеров</div>
+          </div>
+        </div>
+      </a>
+    </div>
+
+    <div class="col-md-6 col-lg-3">
+      <a href="/proposals" class="text-decoration-none">
+        <div class="card nav-card bg-warning text-dark position-relative">
+          <div class="card-body text-center">
+            <div class="icon">🔗</div>
+            <div class="title">Предложения</div>
+            <div class="desc mt-2">Слияние новых данных с эталоном</div>
+          </div>
+        </div>
+      </a>
+    </div>
+  </div>
+
+  <!-- Дополнительные действия -->
+  <div class="row g-4">
+    <div class="col-md-4">
+      <div class="card h-100">
+        <div class="card-body">
+          <h5 class="card-title">📥 Экспорт</h5>
+          <p class="card-text text-muted">Скачать всю базу компаний в формате CSV</p>
+          <a href="/api/export.csv" class="btn btn-outline-primary">Скачать CSV</a>
+        </div>
+      </div>
+    </div>
+
+    <div class="col-md-4">
+      <div class="card h-100">
+        <div class="card-body">
+          <h5 class="card-title">🏢 Список компаний</h5>
+          <p class="card-text text-muted">Посмотреть все компании в базе через API</p>
+          <a href="/api/companies" class="btn btn-outline-secondary" target="_blank">Открыть JSON</a>
+        </div>
+      </div>
+    </div>
+
+    <div class="col-md-4">
+      <div class="card h-100">
+        <div class="card-body">
+          <h5 class="card-title">🔗 Ручное обогащение</h5>
+          <p class="card-text text-muted">Вставь HTML Checko в карточке компании, чтобы обогатить вручную</p>
+          <a href="/company/6154160816" class="btn btn-outline-dark">Пример карточки</a>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="footer text-center">
+    Checko Pipeline · Шаг 60+ · База данных: <span id="db-path">companies.db</span>
+  </div>
+</div>
+
 <script>
-async function loadCompanies() {
-  const res = await fetch('/api/companies');
-  const rows = await res.json();
-  const tbody = document.querySelector('#companiesTable tbody');
-  tbody.innerHTML = '';
-  for (const r of rows) {
-    const tr = document.createElement('tr');
-    tr.innerHTML = `
-      <td>${r.inn || ''}</td>
-      <td><a href="/company/${r.inn}">${r.name_short || ''}</a></td>
-      <td><code>${r.enrich_status || ''}</code></td>
-      <td>${r.rkn_status || ''}</td>
-      <td>
-        <button class="btn btn-sm btn-outline-primary" onclick="enrichChecko('${r.inn}')">Checko</button>
-        <button class="btn btn-sm btn-outline-secondary" onclick="enrichRkn('${r.inn}')">РКН</button>
-      </td>`;
-    tbody.appendChild(tr);
+async function loadStats() {
+  try {
+    const res = await fetch('/api/dashboard/stats');
+    if (!res.ok) return;
+    const data = await res.json();
+    document.getElementById('stat-total').textContent = data.total_companies || 0;
+    document.getElementById('stat-checko').textContent = data.needs_checko || 0;
+    document.getElementById('stat-rkn').textContent = data.needs_rkn || 0;
+    document.getElementById('stat-proposals').textContent = data.pending_proposals || 0;
+  } catch (e) {
+    console.error('Stats load error:', e);
   }
 }
-
-async function enrichChecko(inn) {
-  const fd = new FormData();
-  fd.append('inn', inn);
-  const res = await fetch('/api/checko/enrich', { method: 'POST', body: fd });
-  const j = await res.json();
-  alert('Checko: ' + JSON.stringify(j));
-  loadCompanies();
-}
-
-async function enrichRkn(inn) {
-  const fd = new FormData();
-  fd.append('inn', inn);
-  const res = await fetch('/api/rkn/enrich', { method: 'POST', body: fd });
-  const j = await res.json();
-  alert('РКН: ' + JSON.stringify(j));
-  loadCompanies();
-}
-
-document.getElementById('btnSearch').addEventListener('click', async () => {
-  const html = document.getElementById('htmlInput').value;
-  const fd = new FormData();
-  fd.append('html', html);
-  const res = await fetch('/api/checko/search', { method: 'POST', body: fd });
-  const j = await res.json();
-  document.getElementById('searchResult').textContent = JSON.stringify(j, null, 2);
-});
-
-document.getElementById('btnReload').addEventListener('click', loadCompanies);
-
-loadCompanies();
+loadStats();
 </script>
 </body>
 </html>

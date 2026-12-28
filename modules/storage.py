@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 import sqlite3
 import json
+import re
 from datetime import datetime
 from config import DB_PATH
 
@@ -110,6 +111,8 @@ CREATE TABLE IF NOT EXISTS normalized_rows (
     director TEXT,
     reg_date TEXT,
     date_type TEXT,
+    company_id INTEGER,
+    needs_review INTEGER DEFAULT 0,
     created_at TEXT
 );
 CREATE TABLE IF NOT EXISTS validation_report (
@@ -129,6 +132,18 @@ CREATE TABLE IF NOT EXISTS column_map (
     confidence REAL,
     created_at TEXT
 );
+CREATE TABLE IF NOT EXISTS merge_proposals (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    normalized_id INTEGER,
+    company_id INTEGER,
+    inn TEXT,
+    proposal_type TEXT,
+    field TEXT,
+    old_value TEXT,
+    new_value TEXT,
+    status TEXT DEFAULT 'pending',
+    created_at TEXT
+);
 """
 
 STATUS_NEW = 'new'
@@ -146,6 +161,7 @@ BASE_FIELDS = {
 
 ENRICHED_STATUSES = {STATUS_CHECKO_DONE, STATUS_RKN_DONE, STATUS_FULLY_DONE}
 
+MERGE_FIELDS = ['name_short', 'activity', 'address', 'director', 'reg_date']
 
 def get_conn():
     conn = sqlite3.connect(DB_PATH, timeout=30)
@@ -153,9 +169,7 @@ def get_conn():
     conn.execute('PRAGMA journal_mode=WAL')
     return conn
 
-
 def migrate(conn):
-    """Добавляет новые колонки в существующие таблицы, если их нет."""
     def cols(table):
         return {r[1] for r in conn.execute(f'PRAGMA table_info({table})').fetchall()}
     c = cols('companies')
@@ -173,8 +187,25 @@ def migrate(conn):
     n = cols('normalized_rows')
     if 'date_type' not in n:
         conn.execute('ALTER TABLE normalized_rows ADD COLUMN date_type TEXT')
+    if 'company_id' not in n:
+        conn.execute('ALTER TABLE normalized_rows ADD COLUMN company_id INTEGER')
+    if 'needs_review' not in n:
+        conn.execute('ALTER TABLE normalized_rows ADD COLUMN needs_review INTEGER DEFAULT 0')
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS merge_proposals (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            normalized_id INTEGER,
+            company_id INTEGER,
+            inn TEXT,
+            proposal_type TEXT,
+            field TEXT,
+            old_value TEXT,
+            new_value TEXT,
+            status TEXT DEFAULT 'pending',
+            created_at TEXT
+        )
+    """)
     conn.commit()
-
 
 def init_db():
     conn = get_conn()
@@ -183,9 +214,7 @@ def init_db():
     migrate(conn)
     conn.close()
 
-
 def upsert_company(data: dict):
-    """Базовый upsert (для обогащения и ручных правок): обновляет все переданные поля."""
     conn = get_conn()
     now = datetime.utcnow().isoformat()
     inn = (data.get('inn') or '').strip()
@@ -215,13 +244,7 @@ def upsert_company(data: dict):
     conn.close()
     return cid
 
-
 def upsert_from_search(data: dict):
-    """Upsert при вкиде HTML-выдачи.
-    - если компании нет — INSERT (enrich_status='new', created_at=now, last_seen_at=now);
-    - если есть и обогащена (checko_done/rkn_done/fully_done) — НЕ трогаем (только last_seen_at);
-    - если есть и new/error — обновляем базовые поля (BASE_FIELDS), статус не сбрасываем.
-    """
     conn = get_conn()
     now = datetime.utcnow().isoformat()
     inn = (data.get('inn') or '').strip()
@@ -261,7 +284,6 @@ def upsert_from_search(data: dict):
     conn.close()
     return cid
 
-
 def get_companies(limit=None, offset=0):
     conn = get_conn()
     q = 'SELECT * FROM companies ORDER BY id'
@@ -271,9 +293,7 @@ def get_companies(limit=None, offset=0):
     conn.close()
     return [dict(r) for r in rows]
 
-
 def get_companies_for_checko():
-    """Компании, которым нужно обогащение Checko."""
     conn = get_conn()
     rows = conn.execute(
         "SELECT * FROM companies WHERE checko_url IS NOT NULL AND checko_url != '' "
@@ -282,9 +302,7 @@ def get_companies_for_checko():
     conn.close()
     return [dict(r) for r in rows]
 
-
 def get_companies_for_rkn():
-    """Компании, которым нужно обогащение РКН."""
     conn = get_conn()
     rows = conn.execute(
         "SELECT * FROM companies WHERE (rkn_regnum IS NULL OR rkn_regnum = '') "
@@ -293,13 +311,11 @@ def get_companies_for_rkn():
     conn.close()
     return [dict(r) for r in rows]
 
-
 def get_company(inn):
     conn = get_conn()
     row = conn.execute('SELECT * FROM companies WHERE inn = ?', (inn,)).fetchone()
     conn.close()
     return dict(row) if row else None
-
 
 def update_company(inn, **fields):
     if not fields:
@@ -312,13 +328,11 @@ def update_company(inn, **fields):
     conn.commit()
     conn.close()
 
-
 def count_companies():
     conn = get_conn()
     n = conn.execute('SELECT COUNT(*) FROM companies').fetchone()[0]
     conn.close()
     return n
-
 
 def create_run(stage, params=None, total=0):
     conn = get_conn()
@@ -332,7 +346,6 @@ def create_run(stage, params=None, total=0):
     conn.close()
     return rid
 
-
 def finish_run(run_id, processed=0, success=0, errors=0, status='done'):
     conn = get_conn()
     conn.execute(
@@ -341,9 +354,6 @@ def finish_run(run_id, processed=0, success=0, errors=0, status='done'):
     )
     conn.commit()
     conn.close()
-
-
-# ---------- persons / company_persons / contacts ----------
 
 def upsert_person(fio, inn=None, is_legal=0):
     conn = get_conn()
@@ -369,7 +379,6 @@ def upsert_person(fio, inn=None, is_legal=0):
     conn.close()
     return pid
 
-
 def add_company_person(company_id, person_id, role, share='', since='', source='checko'):
     if not company_id or not person_id:
         return
@@ -392,7 +401,6 @@ def add_company_person(company_id, person_id, role, share='', since='', source='
         )
     conn.commit()
     conn.close()
-
 
 def add_contact(company_id, ctype, value, source='checko'):
     if not company_id or not value:
@@ -418,7 +426,6 @@ def add_contact(company_id, ctype, value, source='checko'):
     conn.commit()
     conn.close()
 
-
 def get_company_persons(company_id):
     conn = get_conn()
     rows = conn.execute(
@@ -429,7 +436,6 @@ def get_company_persons(company_id):
     conn.close()
     return [dict(r) for r in rows]
 
-
 def get_company_contacts(company_id):
     conn = get_conn()
     rows = conn.execute(
@@ -437,9 +443,6 @@ def get_company_contacts(company_id):
     ).fetchall()
     conn.close()
     return [dict(r) for r in rows]
-
-
-# ---------- raw_rows / normalized_rows / validation_report ----------
 
 def add_raw_row(file_name, sheet_name, row_num, data):
     conn = get_conn()
@@ -453,13 +456,11 @@ def add_raw_row(file_name, sheet_name, row_num, data):
     conn.close()
     return rid
 
-
 def get_raw_rows():
     conn = get_conn()
     rows = conn.execute('SELECT * FROM raw_rows ORDER BY id').fetchall()
     conn.close()
     return [dict(r) for r in rows]
-
 
 def clear_raw_rows():
     conn = get_conn()
@@ -467,20 +468,18 @@ def clear_raw_rows():
     conn.commit()
     conn.close()
 
-
-def add_normalized_row(raw_id, inn, name_short, activity, address, director, reg_date, date_type=''):
+def add_normalized_row(raw_id, inn, name_short, activity, address, director, reg_date, date_type='', company_id=None, needs_review=0):
     conn = get_conn()
     now = datetime.utcnow().isoformat()
     cur = conn.execute(
-        'INSERT INTO normalized_rows (raw_id, inn, name_short, activity, address, director, reg_date, date_type, created_at) '
-        'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-        (raw_id, inn, name_short, activity, address, director, reg_date, date_type, now)
+        'INSERT INTO normalized_rows (raw_id, inn, name_short, activity, address, director, reg_date, date_type, company_id, needs_review, created_at) '
+        'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        (raw_id, inn, name_short, activity, address, director, reg_date, date_type, company_id, needs_review, now)
     )
     conn.commit()
     rid = cur.lastrowid
     conn.close()
     return rid
-
 
 def get_normalized_rows():
     conn = get_conn()
@@ -488,13 +487,11 @@ def get_normalized_rows():
     conn.close()
     return [dict(r) for r in rows]
 
-
 def clear_normalized_rows():
     conn = get_conn()
     conn.execute('DELETE FROM normalized_rows')
     conn.commit()
     conn.close()
-
 
 def add_validation_issue(normalized_id, field, problem, value):
     conn = get_conn()
@@ -506,22 +503,17 @@ def add_validation_issue(normalized_id, field, problem, value):
     conn.commit()
     conn.close()
 
-
 def get_validation_report():
     conn = get_conn()
     rows = conn.execute('SELECT * FROM validation_report ORDER BY id').fetchall()
     conn.close()
     return [dict(r) for r in rows]
 
-
 def clear_validation_report():
     conn = get_conn()
     conn.execute('DELETE FROM validation_report')
     conn.commit()
     conn.close()
-
-
-# ---------- column_map ----------
 
 def add_column_map(file_name, sheet_name, column_name, field, confidence):
     conn = get_conn()
@@ -534,13 +526,11 @@ def add_column_map(file_name, sheet_name, column_name, field, confidence):
     conn.commit()
     conn.close()
 
-
 def get_column_map():
     conn = get_conn()
     rows = conn.execute('SELECT * FROM column_map ORDER BY id').fetchall()
     conn.close()
     return [dict(r) for r in rows]
-
 
 def clear_column_map():
     conn = get_conn()
@@ -548,8 +538,407 @@ def clear_column_map():
     conn.commit()
     conn.close()
 
+def link_to_companies():
+    conn = get_conn()
+    rows = conn.execute('SELECT * FROM normalized_rows').fetchall()
+    linked = 0
+    review = 0
+    for r in rows:
+        inn = (r['inn'] or '').strip()
+        cid = None
+        needs = 0
+        if re.fullmatch(r'\d{10}', inn):
+            c = conn.execute('SELECT id FROM companies WHERE inn = ?', (inn,)).fetchone()
+            if c:
+                cid = c['id']
+                needs = 1
+                review += 1
+            linked += 1
+        conn.execute(
+            'UPDATE normalized_rows SET company_id = ?, needs_review = ? WHERE id = ?',
+            (cid, needs, r['id'])
+        )
+    conn.commit()
+    conn.close()
+    return linked, review
+
+def generate_merge_proposals(clear=True):
+    conn = get_conn()
+    now = datetime.utcnow().isoformat()
+    
+    if clear:
+        conn.execute('DELETE FROM merge_proposals')
+    
+    rows = conn.execute('SELECT * FROM normalized_rows').fetchall()
+    proposals_count = 0
+    by_type = {'add': 0, 'update': 0, 'add_new': 0}
+    
+    for r in rows:
+        nid = r['id']
+        inn = (r['inn'] or '').strip()
+        cid = r['company_id']
+        
+        if cid:
+            company = conn.execute('SELECT * FROM companies WHERE id = ?', (cid,)).fetchone()
+            if not company:
+                continue
+            for field in MERGE_FIELDS:
+                old_val = (company[field] or '').strip() if company[field] else ''
+                new_val = (r[field] or '').strip() if r[field] else ''
+                
+                if not new_val:
+                    continue
+                if old_val == new_val:
+                    continue
+                
+                ptype = 'add' if not old_val else 'update'
+                conn.execute(
+                    'INSERT INTO merge_proposals (normalized_id, company_id, inn, proposal_type, field, old_value, new_value, status, created_at) '
+                    'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                    (nid, cid, inn, ptype, field, old_val or None, new_val, 'pending', now)
+                )
+                proposals_count += 1
+                by_type[ptype] += 1
+        else:
+            conn.execute(
+                'INSERT INTO merge_proposals (normalized_id, company_id, inn, proposal_type, field, old_value, new_value, status, created_at) '
+                'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                (nid, None, inn, 'add_new', '*', None,
+                 json.dumps({f: (r[f] or '') for f in MERGE_FIELDS}, ensure_ascii=False),
+                 'pending', now)
+            )
+            proposals_count += 1
+            by_type['add_new'] += 1
+    
+    conn.commit()
+    conn.close()
+    return proposals_count, by_type
+
+def get_merge_proposals(status='pending', company_id=None, inn=None, limit=100, offset=0):
+    conn = get_conn()
+    q = 'SELECT * FROM merge_proposals WHERE status = ?'
+    params = [status]
+    if company_id is not None:
+        q += ' AND company_id = ?'
+        params.append(company_id)
+    if inn is not None:
+        q += ' AND inn = ?'
+        params.append(inn)
+    q += ' ORDER BY id LIMIT ? OFFSET ?'
+    params.extend([limit, offset])
+    rows = conn.execute(q, params).fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
+
+def count_pending_proposals():
+    conn = get_conn()
+    n = conn.execute("SELECT COUNT(*) FROM merge_proposals WHERE status = 'pending'").fetchone()[0]
+    conn.close()
+    return n
+
+def count_proposals_by_type():
+    conn = get_conn()
+    rows = conn.execute(
+        "SELECT proposal_type, COUNT(*) as cnt FROM merge_proposals WHERE status = 'pending' GROUP BY proposal_type"
+    ).fetchall()
+    conn.close()
+    return {r['proposal_type']: r['cnt'] for r in rows}
+
+def apply_proposal(proposal_id, action):
+    if action not in ('approve', 'reject'):
+        raise ValueError(f'invalid action: {action}')
+    
+    conn = get_conn()
+    p = conn.execute('SELECT * FROM merge_proposals WHERE id = ?', (proposal_id,)).fetchone()
+    if not p:
+        conn.close()
+        return False
+    
+    if action == 'approve':
+        if p['proposal_type'] == 'add_new':
+            try:
+                new_data = json.loads(p['new_value']) if p['new_value'] else {}
+                new_data['inn'] = p['inn']
+                upsert_company(new_data)
+            except Exception:
+                conn.close()
+                raise
+        elif p['proposal_type'] in ('add', 'update'):
+            conn.execute(
+                f'UPDATE companies SET {p["field"]} = ?, updated_at = ? WHERE id = ?',
+                (p['new_value'], datetime.utcnow().isoformat(), p['company_id'])
+            )
+    
+    conn.execute(
+        "UPDATE merge_proposals SET status = ? WHERE id = ?",
+        (action, proposal_id)
+    )
+    conn.commit()
+    conn.close()
+    return True
+
+def apply_all_approved_for_company(company_id):
+    conn = get_conn()
+    proposals = conn.execute(
+        "SELECT * FROM merge_proposals WHERE company_id = ? AND status = 'pending'",
+        (company_id,)
+    ).fetchall()
+    conn.close()
+    
+    applied = 0
+    for p in proposals:
+        apply_proposal(p['id'], 'approve')
+        applied += 1
+    return applied
+
+def reject_all_for_company(company_id):
+    conn = get_conn()
+    cur = conn.execute(
+        "UPDATE merge_proposals SET status = 'rejected' WHERE company_id = ? AND status = 'pending'",
+        (company_id,)
+    )
+    n = cur.rowcount
+    conn.commit()
+    conn.close()
+    return n
+
+def apply_all_pending():
+    conn = get_conn()
+    proposals = conn.execute(
+        "SELECT * FROM merge_proposals WHERE status = 'pending' ORDER BY id"
+    ).fetchall()
+    conn.close()
+    
+    applied = 0
+    for p in proposals:
+        apply_proposal(p['id'], 'approve')
+        applied += 1
+    return applied
+
+def clear_merge_proposals(status=None):
+    conn = get_conn()
+    if status:
+        conn.execute('DELETE FROM merge_proposals WHERE status = ?', (status,))
+    else:
+        conn.execute('DELETE FROM merge_proposals')
+    conn.commit()
+    conn.close()
+
+def get_companies_by_status():
+    conn = get_conn()
+    rows = conn.execute(
+        "SELECT enrich_status, COUNT(*) as cnt FROM companies GROUP BY enrich_status"
+    ).fetchall()
+    conn.close()
+    result = {}
+    for r in rows:
+        status = r['enrich_status'] or 'new'
+        result[status] = r['cnt']
+    return result
+
+def count_normalized_rows():
+    conn = get_conn()
+    n = conn.execute('SELECT COUNT(*) FROM normalized_rows').fetchone()[0]
+    conn.close()
+    return n
+
+def count_raw_rows():
+    conn = get_conn()
+    n = conn.execute('SELECT COUNT(*) FROM raw_rows').fetchone()[0]
+    conn.close()
+    return n
+
+# ---------- Analytics ----------
+
+def get_analytics_summary():
+    """Общая сводка по полноте данных."""
+    conn = get_conn()
+    total = conn.execute('SELECT COUNT(*) FROM companies').fetchone()[0]
+    with_name = conn.execute("SELECT COUNT(*) FROM companies WHERE name_short IS NOT NULL AND name_short != ''").fetchone()[0]
+    with_address = conn.execute("SELECT COUNT(*) FROM companies WHERE address IS NOT NULL AND address != ''").fetchone()[0]
+    with_phone = conn.execute("SELECT COUNT(*) FROM companies WHERE phones IS NOT NULL AND phones != ''").fetchone()[0]
+    with_email = conn.execute("SELECT COUNT(*) FROM companies WHERE emails IS NOT NULL AND emails != ''").fetchone()[0]
+    with_financials = conn.execute("SELECT COUNT(*) FROM companies WHERE revenue_num IS NOT NULL").fetchone()[0]
+    with_employees = conn.execute("SELECT COUNT(*) FROM companies WHERE employees IS NOT NULL AND employees != ''").fetchone()[0]
+    with_director = conn.execute("SELECT COUNT(*) FROM companies WHERE director IS NOT NULL AND director != ''").fetchone()[0]
+    with_rkn = conn.execute("SELECT COUNT(*) FROM companies WHERE rkn_regnum IS NOT NULL AND rkn_regnum != ''").fetchone()[0]
+    conn.close()
+    return {
+        'total': total,
+        'with_name': with_name,
+        'with_address': with_address,
+        'with_phone': with_phone,
+        'with_email': with_email,
+        'with_financials': with_financials,
+        'with_employees': with_employees,
+        'with_director': with_director,
+        'with_rkn': with_rkn,
+    }
+
+def get_top_industries(limit=10):
+    """Топ отраслей по activity."""
+    conn = get_conn()
+    rows = conn.execute(
+        "SELECT activity, COUNT(*) as cnt FROM companies WHERE activity IS NOT NULL AND activity != '' GROUP BY activity ORDER BY cnt DESC LIMIT ?",
+        (limit,)
+    ).fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
+
+def get_top_regions(limit=10):
+    """Топ регионов по адресу."""
+    conn = get_conn()
+    rows = conn.execute(
+        "SELECT address FROM companies WHERE address IS NOT NULL AND address != ''"
+    ).fetchall()
+    conn.close()
+    
+    regions = {}
+    for r in rows:
+        addr = (r['address'] or '').strip()
+        if not addr:
+            continue
+        m = re.search(r'([^,]*(?:обл|респ|край|г\.|г |область|республика|край))', addr, re.IGNORECASE)
+        if m:
+            region = re.sub(r'\s+', ' ', m.group(1).strip())
+            regions[region] = regions.get(region, 0) + 1
+        else:
+            words = addr.split()[:2]
+            region = ' '.join(words)
+            regions[region] = regions.get(region, 0) + 1
+    
+    sorted_regions = sorted(regions.items(), key=lambda x: -x[1])[:limit]
+    return [{'region': k, 'cnt': v} for k, v in sorted_regions]
+
+def get_top_companies_by_revenue(limit=10):
+    """Топ компаний по выручке."""
+    conn = get_conn()
+    rows = conn.execute(
+        "SELECT inn, name_short, revenue_num FROM companies WHERE revenue_num IS NOT NULL ORDER BY revenue_num DESC LIMIT ?",
+        (limit,)
+    ).fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
+
+def get_top_companies_by_profit(limit=10):
+    """Топ компаний по прибыли."""
+    conn = get_conn()
+    rows = conn.execute(
+        "SELECT inn, name_short, profit_num FROM companies WHERE profit_num IS NOT NULL ORDER BY profit_num DESC LIMIT ?",
+        (limit,)
+    ).fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
+
+def get_employees_distribution():
+    """Распределение по численности сотрудников."""
+    conn = get_conn()
+    rows = conn.execute(
+        "SELECT employees FROM companies WHERE employees IS NOT NULL AND employees != ''"
+    ).fetchall()
+    conn.close()
+    
+    buckets = {
+        '1-15': 0,
+        '16-100': 0,
+        '101-250': 0,
+        '251-1000': 0,
+        '1000+': 0,
+    }
+    
+    for r in rows:
+        emp = (r['employees'] or '').strip()
+        m = re.search(r'(\d+)', emp)
+        if m:
+            n = int(m.group(1))
+            if n <= 15:
+                buckets['1-15'] += 1
+            elif n <= 100:
+                buckets['16-100'] += 1
+            elif n <= 250:
+                buckets['101-250'] += 1
+            elif n <= 1000:
+                buckets['251-1000'] += 1
+            else:
+                buckets['1000+'] += 1
+    
+    return buckets
+
+def get_age_distribution():
+    """Распределение по возрасту компаний."""
+    conn = get_conn()
+    rows = conn.execute(
+        "SELECT reg_date FROM companies WHERE reg_date IS NOT NULL AND reg_date != ''"
+    ).fetchall()
+    conn.close()
+    
+    now = datetime.now().year
+    buckets = {
+        '0-3 года': 0,
+        '4-10 лет': 0,
+        '11-20 лет': 0,
+        '21+ лет': 0,
+    }
+    
+    for r in rows:
+        d = (r['reg_date'] or '').strip()
+        m = re.search(r'(\d{4})', d)
+        if m:
+            year = int(m.group(1))
+            age = now - year
+            if age <= 3:
+                buckets['0-3 года'] += 1
+            elif age <= 10:
+                buckets['4-10 лет'] += 1
+            elif age <= 20:
+                buckets['11-20 лет'] += 1
+            else:
+                buckets['21+ лет'] += 1
+    
+    return buckets
+
+def get_smb_distribution():
+    """Распределение по МСП."""
+    conn = get_conn()
+    rows = conn.execute(
+        "SELECT smb FROM companies WHERE smb IS NOT NULL AND smb != ''"
+    ).fetchall()
+    conn.close()
+    
+    buckets = {}
+    for r in rows:
+        smb = (r['smb'] or '').strip()
+        buckets[smb] = buckets.get(smb, 0) + 1
+    
+    return buckets
+
+def get_rkn_purposes(limit=10):
+    """Топ целей обработки ПД в РКН."""
+    conn = get_conn()
+    rows = conn.execute(
+        "SELECT rkn_purpose FROM companies WHERE rkn_purpose IS NOT NULL AND rkn_purpose != ''"
+    ).fetchall()
+    conn.close()
+    
+    purposes = {}
+    for r in rows:
+        p = (r['rkn_purpose'] or '').strip()
+        purposes[p] = purposes.get(p, 0) + 1
+    
+    sorted_p = sorted(purposes.items(), key=lambda x: -x[1])[:limit]
+    return [{'purpose': k, 'cnt': v} for k, v in sorted_p]
+
+def get_enrichment_stats():
+    """Статистика по статусам обогащения."""
+    conn = get_conn()
+    rows = conn.execute(
+        "SELECT enrich_status, COUNT(*) as cnt FROM companies GROUP BY enrich_status ORDER BY cnt DESC"
+    ).fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
 
 if __name__ == '__main__':
     init_db()
     print('DB initialized at', DB_PATH)
     print('companies:', count_companies())
+    print('pending proposals:', count_pending_proposals())

@@ -1,0 +1,345 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <title>Обогащение через РКН</title>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+  <style>
+    .log-container {
+      max-height: 400px;
+      overflow-y: auto;
+      background: #f8f9fa;
+      border: 1px solid #dee2e6;
+      border-radius: 4px;
+      padding: 10px;
+      font-family: 'Courier New', monospace;
+      font-size: 13px;
+    }
+    .log-entry { margin-bottom: 5px; }
+    .log-success { color: #28a745; }
+    .log-error { color: #dc3545; }
+    .log-info { color: #6c757d; }
+    .progress-counter { font-size: 24px; font-weight: bold; }
+  </style>
+</head>
+<body>
+<nav class="navbar navbar-dark bg-dark mb-4">
+  <div class="container-fluid">
+    <a class="navbar-brand" href="/">← На главную</a>
+    <span class="navbar-text text-white">Обогащение через РКН</span>
+    <div>
+      <a href="/dashboard" class="btn btn-outline-light btn-sm me-2">Дашборд</a>
+      <a href="/proposals" class="btn btn-outline-light btn-sm">Предложения</a>
+    </div>
+  </div>
+</nav>
+
+<div class="container">
+  <div class="d-flex justify-content-between align-items-center mb-4">
+    <h1 class="mb-0">🔍 Обогащение через РКН</h1>
+    <button class="btn btn-outline-primary" onclick="loadCompanies()">
+      🔄 Обновить данные
+    </button>
+  </div>
+
+  <div id="loading" class="text-center py-5">
+    <div class="spinner-border text-primary" role="status">
+      <span class="visually-hidden">Загрузка...</span>
+    </div>
+    <p class="mt-3">Загрузка списка компаний...</p>
+  </div>
+
+  <div id="content" style="display: none;">
+    <!-- Виджет прогресса -->
+    <div class="card mb-4 bg-light">
+      <div class="card-body">
+        <h5 class="card-title">📊 Прогресс обогащения</h5>
+        <div class="row mb-3">
+          <div class="col-md-3">
+            <div class="text-center">
+              <div class="progress-counter text-success" id="progress-done">0</div>
+              <small class="text-muted">Сделано</small>
+            </div>
+          </div>
+          <div class="col-md-3">
+            <div class="text-center">
+              <div class="progress-counter text-warning" id="progress-remaining">0</div>
+              <small class="text-muted">Осталось</small>
+            </div>
+          </div>
+          <div class="col-md-3">
+            <div class="text-center">
+              <div class="progress-counter text-primary" id="progress-percent">0%</div>
+              <small class="text-muted">Прогресс</small>
+            </div>
+          </div>
+          <div class="col-md-3">
+            <div class="text-center">
+              <div class="progress-counter text-info" id="progress-current">—</div>
+              <small class="text-muted">Текущий ИНН</small>
+            </div>
+          </div>
+        </div>
+        <div class="progress" style="height: 30px;">
+          <div id="progress-bar" class="progress-bar bg-success progress-bar-striped progress-bar-animated" style="width: 0%">0%</div>
+        </div>
+        <div class="mt-3 text-center">
+          <span id="last-result" class="badge bg-secondary">Ожидание запуска</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Кнопки действий -->
+    <div class="card mb-4">
+      <div class="card-body">
+        <button id="btn-enrich-all" class="btn btn-success btn-lg" onclick="enrichAll()">
+          🚀 Обогатить все через РКН
+        </button>
+        <button id="btn-reset" class="btn btn-outline-danger btn-lg ms-2" onclick="resetProgress()" style="display: none;">
+          🔄 Сбросить
+        </button>
+        <p class="text-muted mt-2 mb-0">
+          ⚠️ Массовое обогащение может занять много времени.
+        </p>
+      </div>
+    </div>
+
+    <!-- Лог обработки -->
+    <div class="card mb-4">
+      <div class="card-header">
+        <h5 class="mb-0">📋 Лог обработки</h5>
+      </div>
+      <div class="card-body">
+        <div id="log-container" class="log-container">
+          <div class="log-entry log-info">Ожидание запуска...</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Список компаний -->
+    <div class="card">
+      <div class="card-header">
+        <h5 class="mb-0">Компании для обогащения (<span id="companies-count">0</span>)</h5>
+      </div>
+      <div class="card-body">
+        <div class="table-responsive">
+          <table class="table table-sm">
+            <thead>
+              <tr>
+                <th>ИНН</th>
+                <th>Название</th>
+                <th>Статус</th>
+                <th>Действия</th>
+              </tr>
+            </thead>
+            <tbody id="companies-list"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+let companies = [];
+let totalInitial = 0;
+let pollInterval = null;
+
+async function loadCompanies() {
+  try {
+    const res = await fetch('/api/companies');
+    if (!res.ok) throw new Error('Failed to load companies');
+    const data = await res.json();
+    
+    // Исправленный фильтр: исключаем rkn_done и fully_done
+    companies = data.filter(c => !c.rkn_regnum && c.enrich_status !== 'fully_done' && c.enrich_status !== 'rkn_done');
+    totalInitial = companies.length;
+    
+    document.getElementById('companies-count').textContent = companies.length;
+    updateProgress();
+    renderCompanies();
+    
+    document.getElementById('loading').style.display = 'none';
+    document.getElementById('content').style.display = 'block';
+    
+    checkProgress();
+  } catch (e) {
+    document.getElementById('loading').innerHTML = `<div class="alert alert-danger">Ошибка загрузки: ${e.message}</div>`;
+  }
+}
+
+function updateProgress() {
+  const done = totalInitial - companies.length;
+  const remaining = companies.length;
+  const percent = totalInitial > 0 ? Math.round((done / totalInitial) * 100) : 0;
+  
+  document.getElementById('progress-done').textContent = done;
+  document.getElementById('progress-remaining').textContent = remaining;
+  document.getElementById('progress-percent').textContent = percent + '%';
+  
+  const bar = document.getElementById('progress-bar');
+  bar.style.width = percent + '%';
+  bar.textContent = percent + '%';
+}
+
+function renderCompanies() {
+  const tbody = document.getElementById('companies-list');
+  if (companies.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="4" class="text-center text-muted">Нет компаний для обогащения</td></tr>';
+    return;
+  }
+  
+  let html = '';
+  for (const c of companies) {
+    html += `
+      <tr>
+        <td><code>${c.inn}</code></td>
+        <td>${c.name_short || c.name_full || '—'}</td>
+        <td><span class="badge bg-secondary">${c.enrich_status || 'new'}</span></td>
+        <td>
+          <button class="btn btn-sm btn-primary" onclick="enrichOne('${c.inn}')">
+            🔍 Обогатить
+          </button>
+        </td>
+      </tr>
+    `;
+  }
+  tbody.innerHTML = html;
+}
+
+async function enrichOne(inn) {
+  const btn = event.target;
+  btn.disabled = true;
+  btn.textContent = '⏳ ...';
+  
+  try {
+    const formData = new FormData();
+    formData.append('inn', inn);
+    
+    const r = await fetch('/api/rkn/enrich', {
+      method: 'POST',
+      body: formData
+    });
+    
+    const data = await r.json();
+    
+    if (data.ok) {
+      addLogEntry(`✅ ${inn}: regnum=${data.regnum}`, 'success');
+      companies = companies.filter(c => c.inn !== inn);
+      document.getElementById('companies-count').textContent = companies.length;
+      updateProgress();
+      renderCompanies();
+    } else {
+      addLogEntry(`❌ ${inn}: ${data.error}`, 'error');
+      companies = companies.filter(c => c.inn !== inn);
+      document.getElementById('companies-count').textContent = companies.length;
+      updateProgress();
+      renderCompanies();
+    }
+  } catch (e) {
+    addLogEntry(`❌ ${inn}: ${e.message}`, 'error');
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '🔍 Обогатить';
+  }
+}
+
+async function enrichAll() {
+  if (companies.length === 0) {
+    alert('Нет компаний для обогащения');
+    return;
+  }
+  
+  if (!confirm(`Обогатить все ${companies.length} компаний через РКН?`)) {
+    return;
+  }
+  
+  try {
+    const r = await fetch('/api/rkn/enrich-all', { method: 'POST' });
+    const data = await r.json();
+    
+    if (data.ok) {
+      document.getElementById('btn-enrich-all').disabled = true;
+      document.getElementById('btn-reset').style.display = 'inline-block';
+      addLogEntry(`🚀 Запущено массовое обогащение (${companies.length} компаний)`, 'info');
+      
+      pollInterval = setInterval(checkProgress, 2000);
+    } else {
+      addLogEntry(`❌ Ошибка запуска: ${data.error}`, 'error');
+    }
+  } catch (e) {
+    addLogEntry(`❌ Ошибка: ${e.message}`, 'error');
+  }
+}
+
+async function checkProgress() {
+  try {
+    const r = await fetch('/api/rkn/progress');
+    const data = await r.json();
+    
+    if (data.running) {
+      document.getElementById('progress-current').textContent = data.current_inn || '—';
+      document.getElementById('last-result').textContent = `Обработка... (${data.done}/${data.total})`;
+      document.getElementById('last-result').className = 'badge bg-warning text-dark';
+      
+      const percent = data.total > 0 ? Math.round((data.done / data.total) * 100) : 0;
+      document.getElementById('progress-bar').style.width = percent + '%';
+      document.getElementById('progress-bar').textContent = percent + '%';
+      document.getElementById('progress-done').textContent = data.done;
+      document.getElementById('progress-remaining').textContent = data.total - data.done;
+      document.getElementById('progress-percent').textContent = percent + '%';
+    } else {
+      if (pollInterval) {
+        clearInterval(pollInterval);
+        pollInterval = null;
+      }
+      
+      document.getElementById('btn-enrich-all').disabled = false;
+      document.getElementById('btn-reset').style.display = 'none';
+      document.getElementById('progress-current').textContent = '—';
+      
+      if (data.done > 0) {
+        document.getElementById('last-result').textContent = `✅ Завершено: ${data.success} успешно, ${data.errors} ошибок`;
+        document.getElementById('last-result').className = 'badge bg-success';
+        addLogEntry(`✅ Завершено: ${data.success} успешно, ${data.errors} ошибок`, 'success');
+        
+        await loadCompanies();
+      }
+    }
+  } catch (e) {
+    console.error('Polling error:', e);
+  }
+}
+
+async function resetProgress() {
+  if (!confirm('Сбросить прогресс? Текущее обогащение продолжится в фоне.')) {
+    return;
+  }
+  
+  if (pollInterval) {
+    clearInterval(pollInterval);
+    pollInterval = null;
+  }
+  
+  document.getElementById('btn-enrich-all').disabled = false;
+  document.getElementById('btn-reset').style.display = 'none';
+  document.getElementById('progress-current').textContent = '—';
+  document.getElementById('last-result').textContent = 'Сброшено';
+  document.getElementById('last-result').className = 'badge bg-secondary';
+  
+  addLogEntry('🔄 Прогресс сброшен', 'info');
+}
+
+function addLogEntry(message, type = 'info') {
+  const container = document.getElementById('log-container');
+  const entry = document.createElement('div');
+  entry.className = `log-entry log-${type}`;
+  entry.textContent = `[${new Date().toLocaleTimeString()}] ${message}`;
+  container.appendChild(entry);
+  container.scrollTop = container.scrollHeight;
+}
+
+loadCompanies();
+</script>
+</body>
+</html>
